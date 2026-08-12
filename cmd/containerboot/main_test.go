@@ -98,6 +98,11 @@ func TestContainerBoot(t *testing.T) {
 		// WantLog is a log message we expect from containerboot.
 		WantLog string
 
+		// WantRelayPrefs are the relay-related EditPrefs calls containerboot
+		// should have made by the end of this phase, as formatted by
+		// localAPI.relayPrefsSummaries.
+		WantRelayPrefs []string
+
 		// If set for a phase, the test will expect containerboot to exit with
 		// this error code, and the test will finish on that phase without
 		// waiting for the successful startup log message.
@@ -160,6 +165,32 @@ func TestContainerBoot(t *testing.T) {
 					},
 					{
 						Notify: runningNotify,
+					},
+				},
+			}
+		},
+		"relay_server": func(env *testEnv) testCase {
+			return testCase{
+				// Peer relay configured via env vars. The relay flags must not
+				// appear in the 'tailscale up' argv; they are applied over the
+				// LocalAPI after up has run, because up replaces all prefs.
+				Env: map[string]string{
+					"TS_AUTHKEY":                       "tskey-key",
+					"TS_RELAY_SERVER_PORT":             "44000",
+					"TS_RELAY_SERVER_STATIC_ENDPOINTS": "192.0.2.1:44000",
+				},
+				Phases: []phase{
+					{
+						WantCmds: []string{
+							"/usr/bin/tailscaled --socket=/tmp/tailscaled.sock --state=mem: --statedir=/tmp --tun=userspace-networking",
+							"/usr/bin/tailscale --socket=/tmp/tailscaled.sock up --accept-dns=false --authkey=tskey-key",
+						},
+					},
+					{
+						Notify: runningNotify,
+						WantRelayPrefs: []string{
+							"portSet=true port=44000 endpointsSet=true endpoints=[192.0.2.1:44000]",
+						},
 					},
 				},
 			}
@@ -1322,6 +1353,12 @@ func TestContainerBoot(t *testing.T) {
 				}
 
 				err := tstest.WaitFor(5*time.Second, func() error {
+					if p.WantRelayPrefs != nil {
+						got := env.lapi.relayPrefsSummaries()
+						if diff := cmp.Diff(got, p.WantRelayPrefs); diff != "" {
+							return fmt.Errorf("unexpected relay EditPrefs calls (-got+want):\n%s", diff)
+						}
+					}
 					if p.WantKubeSecret != nil {
 						got := env.kube.Secret()
 						if diff := cmp.Diff(got, p.WantKubeSecret); diff != "" {
@@ -1486,8 +1523,9 @@ type localAPI struct {
 	srv *http.Server
 
 	sync.Mutex
-	cond   *sync.Cond
-	notify *ipn.Notify
+	cond      *sync.Cond
+	notify    *ipn.Notify
+	editPrefs []*ipn.MaskedPrefs
 }
 
 func (lc *localAPI) Start() error {
@@ -1522,6 +1560,26 @@ func (lc *localAPI) Notify(n *ipn.Notify) {
 	defer lc.Unlock()
 	lc.notify = n
 	lc.cond.Broadcast()
+}
+
+// relayPrefsSummaries returns a stable string form of the relay-related
+// fields of every ipn.MaskedPrefs sent to EditPrefs so far. A string is used
+// rather than comparing ipn.MaskedPrefs values because netip.AddrPort has
+// unexported fields that cmp.Diff refuses to traverse.
+func (lc *localAPI) relayPrefsSummaries() []string {
+	lc.Lock()
+	defer lc.Unlock()
+	var out []string
+	for _, mp := range lc.editPrefs {
+		port := "nil"
+		if mp.Prefs.RelayServerPort != nil {
+			port = strconv.Itoa(int(*mp.Prefs.RelayServerPort))
+		}
+		out = append(out, fmt.Sprintf("portSet=%v port=%s endpointsSet=%v endpoints=%v",
+			mp.RelayServerPortSet, port, mp.RelayServerStaticEndpointsSet,
+			mp.Prefs.RelayServerStaticEndpoints))
+	}
+	return out
 }
 
 func statusFromNotify(n *ipn.Notify) *ipnstate.Status {
@@ -1591,7 +1649,13 @@ func (lc *localAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(&ipn.Prefs{})
 			return
 		case "PATCH":
-			// EditPrefs - just return empty prefs
+			var mp ipn.MaskedPrefs
+			if err := json.NewDecoder(r.Body).Decode(&mp); err != nil {
+				panic(fmt.Sprintf("decoding MaskedPrefs: %v", err))
+			}
+			lc.Lock()
+			lc.editPrefs = append(lc.editPrefs, &mp)
+			lc.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(&ipn.Prefs{})
 			return

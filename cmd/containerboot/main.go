@@ -43,6 +43,17 @@
 //     destination defined by a MagicDNS name.
 //   - TS_TAILSCALED_EXTRA_ARGS: extra arguments to 'tailscaled'.
 //   - TS_EXTRA_ARGS: extra arguments to 'tailscale up'.
+//   - TS_RELAY_SERVER_PORT: the UDP port for the peer relay server to bind to,
+//     on all interfaces. Explicitly setting it to an empty value disables the
+//     peer relay server. Note that the port must be reachable from outside the
+//     container: publish it (docker run -p 44000:44000/udp) or use host
+//     networking. Behind NAT, also set TS_RELAY_SERVER_STATIC_ENDPOINTS, since
+//     the relay would otherwise advertise only the container's private address.
+//   - TS_RELAY_SERVER_STATIC_ENDPOINTS: comma-separated IP:port endpoints to
+//     advertise as candidates for relay connections, for example
+//     "192.0.2.1:44000,[2001:db8::1]:44000". Only relevant when
+//     TS_RELAY_SERVER_PORT is set. Explicitly setting it to an empty value
+//     clears any previously advertised endpoints.
 //   - TS_USERSPACE: run with userspace networking (the default)
 //     instead of kernel networking.
 //   - TS_STATE_DIR: the directory in which to store tailscaled
@@ -589,6 +600,10 @@ authLoop:
 		if err := tailscaleSet(ctx, cfg); err != nil {
 			return fmt.Errorf("failed to auth tailscale: %w", err)
 		}
+	}
+
+	if err := applyRelayServerPrefs(ctx, klc.New(client), cfg); err != nil {
+		return err
 	}
 
 	// Remove any serve config and advertised HTTPS endpoint that may have been set by a previous run of
