@@ -185,6 +185,12 @@ func TestContainerBoot(t *testing.T) {
 							"/usr/bin/tailscaled --socket=/tmp/tailscaled.sock --state=mem: --statedir=/tmp --tun=userspace-networking",
 							"/usr/bin/tailscale --socket=/tmp/tailscaled.sock up --accept-dns=false --authkey=tskey-key",
 						},
+						// Nothing should have been applied over the LocalAPI yet:
+						// 'tailscale up' has already run by this point (it fires
+						// from the default NeedsLogin state independent of phase
+						// stepping), so this guards against applyRelayServerPrefs
+						// running before it and getting silently discarded by up.
+						WantRelayPrefs: []string{},
 					},
 					{
 						Notify: runningNotify,
@@ -1353,12 +1359,6 @@ func TestContainerBoot(t *testing.T) {
 				}
 
 				err := tstest.WaitFor(5*time.Second, func() error {
-					if p.WantRelayPrefs != nil {
-						got := env.lapi.relayPrefsSummaries()
-						if diff := cmp.Diff(got, p.WantRelayPrefs); diff != "" {
-							return fmt.Errorf("unexpected relay EditPrefs calls (-got+want):\n%s", diff)
-						}
-					}
 					if p.WantKubeSecret != nil {
 						got := env.kube.Secret()
 						if diff := cmp.Diff(got, p.WantKubeSecret); diff != "" {
@@ -1384,6 +1384,23 @@ func TestContainerBoot(t *testing.T) {
 
 				wantCmds = append(wantCmds, p.WantCmds...)
 				waitArgs(t, 2*time.Second, env.d, env.argFile, strings.Join(wantCmds, "\n"))
+
+				// Checked only after waitArgs confirms 'tailscale up' has
+				// actually run, so that a zero-calls expectation in an
+				// early phase can't pass on its first poll merely because
+				// containerboot hasn't gotten around to running yet.
+				if p.WantRelayPrefs != nil {
+					err := tstest.WaitFor(5*time.Second, func() error {
+						got := env.lapi.relayPrefsSummaries()
+						if diff := cmp.Diff(got, p.WantRelayPrefs); diff != "" {
+							return fmt.Errorf("unexpected relay EditPrefs calls (-got+want):\n%s", diff)
+						}
+						return nil
+					})
+					if err != nil {
+						t.Fatalf("test: %q phase %d: %v", name, i, err)
+					}
+				}
 
 				err = tstest.WaitFor(2*time.Second, func() error {
 					for path, want := range p.WantFiles {
@@ -1569,7 +1586,7 @@ func (lc *localAPI) Notify(n *ipn.Notify) {
 func (lc *localAPI) relayPrefsSummaries() []string {
 	lc.Lock()
 	defer lc.Unlock()
-	var out []string
+	out := []string{} // non-nil so cmp.Diff against an empty WantRelayPrefs matches
 	for _, mp := range lc.editPrefs {
 		port := "nil"
 		if mp.Prefs.RelayServerPort != nil {
