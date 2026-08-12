@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - Package `cmd/containerboot` is Linux-only. Every file in it starts with `//go:build linux` after the copyright header. New files must too.
-- The dev machine is macOS. `go test ./cmd/containerboot/` **cannot run natively**. See "Running the tests" below.
+- The dev machine is macOS. `go test ./cmd/containerboot/` **cannot run natively**; tests run in Docker. See "Running the tests" below.
 - Do not add `TS_RELAY_SERVER_PORT` or `TS_RELAY_SERVER_STATIC_ENDPOINTS` to `settings.validate()`. No port-0 rejection, no reachability warning, no `TS_EXPERIMENTAL_VERSIONED_CONFIG_DIR` conflict check. Errors come only from parsing.
 - Do not touch `cmd/tailscale/cli`. `upArgsT` is frozen (`cmd/tailscale/cli/up.go:174`).
 - Do not touch the Kubernetes operator or the `PeerRelay` CRD.
@@ -28,14 +28,21 @@ Typecheck, including test files, works on macOS:
 GOOS=linux ./tool/go vet ./cmd/containerboot/
 ```
 
-Executing the tests needs Linux. Docker is installed at `/usr/local/bin/docker` but the daemon was **not running** when this plan was written — start Docker Desktop first. Then:
+Executing the tests needs Linux, so they run in Docker. This was verified end to end before the plan was finalized:
 
 ```bash
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/ -run <TestName> -v
 ```
 
-Every "run the test" step below gives both commands. Run `vet` always; run the Docker command when the daemon is up. If Docker cannot be started, the task is not verifiable — say so rather than claiming the test passed.
+- Image `golang:1.26` reports `go1.26.5 linux/arm64`, which satisfies the `go 1.26.5` directive in `go.mod` with no toolchain download.
+- The `tsgomod` and `tsgobuild` named volumes persist the module and build caches between runs. Without them every run recompiles the tree. Keep them on every invocation.
+- **Baseline, measured on a clean tree at commit `9020cc427`:** `go test ./cmd/containerboot/` → `ok tailscale.com/cmd/containerboot 7.393s`. Any failure after your change is your change.
+- `TestContainerBoot` prints a goroutine panic trace from its in-test HTTP server, `unsupported path "/localapi/v0/dns-config"` at `main_test.go:1609`. This is pre-existing and does **not** fail the test. Ignore it; do not "fix" it.
+- `TestContainerBoot` is registered flaky (tailscale/tailscale#19380). If it fails once, re-run before concluding the change broke it.
+
+Every "run the test" step below gives both the `vet` and the Docker command. Run both.
 
 ## File Structure
 
@@ -241,7 +248,8 @@ func parseRelayServerStaticEndpoints(v *string) ([]netip.AddrPort, bool, error) 
 
 ```bash
 GOOS=linux ./tool/go vet ./cmd/containerboot/
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/ -run 'Test_parseRelayServer' -v
 ```
 Expected: vet clean; `Test_parseRelayServerPort` and `Test_parseRelayServerStaticEndpoints` PASS.
@@ -270,7 +278,8 @@ Do not add anything to `settings.validate()`.
 
 ```bash
 GOOS=linux ./tool/go vet ./cmd/containerboot/
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/ -run 'Test_parse|TestConfigFromEnv' -v
 ```
 Expected: vet clean, all listed tests PASS.
@@ -503,7 +512,8 @@ func applyRelayServerPrefs(ctx context.Context, lc klc.LocalClient, cfg *setting
 
 ```bash
 GOOS=linux ./tool/go vet ./cmd/containerboot/
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/ -run 'TestApplyRelayServerPrefs' -v
 ```
 Expected: vet clean; `TestApplyRelayServerPrefs` (all subtests) and `TestApplyRelayServerPrefsError` PASS.
@@ -648,7 +658,8 @@ The first phase asserts the relay settings do **not** reach `tailscale up`. The 
 
 ```bash
 GOOS=linux ./tool/go vet ./cmd/containerboot/
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/ -run 'TestContainerBoot/relay_server' -v
 ```
 Expected: vet clean; the test FAILS with a diff showing zero relay `EditPrefs` calls against one expected, because nothing calls `applyRelayServerPrefs` yet.
@@ -669,7 +680,8 @@ In `cmd/containerboot/main.go`, immediately after the `isTwoStepConfigAuthOnce` 
 
 ```bash
 GOOS=linux ./tool/go vet ./cmd/containerboot/
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/ -run 'TestContainerBoot/relay_server' -v
 ```
 Expected: PASS.
@@ -677,10 +689,11 @@ Expected: PASS.
 - [ ] **Step 7: Run the whole package to check for regressions**
 
 ```bash
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/
 ```
-Expected: PASS. Existing cases must be unaffected, since `applyRelayServerPrefs` returns immediately when neither env var is set.
+Expected: `ok tailscale.com/cmd/containerboot`, matching the ~7.4s baseline. Existing cases must be unaffected, since `applyRelayServerPrefs` returns immediately when neither env var is set.
 
 - [ ] **Step 8: Document the env vars**
 
@@ -704,7 +717,8 @@ In `cmd/containerboot/main.go`, insert into the header comment list directly aft
 
 ```bash
 GOOS=linux ./tool/go vet ./cmd/containerboot/
-docker run --rm -v "$PWD":/src -w /src golang:1.26 \
+docker run --rm -v "$PWD":/src -w /src \
+  -v tsgomod:/go/pkg/mod -v tsgobuild:/root/.cache/go-build golang:1.26 \
   go test ./cmd/containerboot/
 ```
 Expected: vet clean, all tests PASS.
