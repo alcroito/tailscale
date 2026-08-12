@@ -87,6 +87,19 @@ type settings struct {
 	// certs) and 'rw' for Pods that should manage the TLS certs shared
 	// amongst the replicas.
 	CertShareMode string
+
+	// RelayServerPortSet reports whether TS_RELAY_SERVER_PORT was set. When
+	// true and RelayServerPort is nil, the peer relay server is explicitly
+	// disabled.
+	RelayServerPortSet bool
+	RelayServerPort    *uint16
+
+	// RelayServerStaticEndpointsSet reports whether
+	// TS_RELAY_SERVER_STATIC_ENDPOINTS was set. When true and
+	// RelayServerStaticEndpoints is empty, any previously advertised static
+	// endpoints are cleared.
+	RelayServerStaticEndpointsSet bool
+	RelayServerStaticEndpoints    []netip.AddrPort
 }
 
 func configFromEnv() (*settings, error) {
@@ -166,6 +179,18 @@ func configFromEnv() (*settings, error) {
 			cfg.CertShareMode = "rw"
 		}
 	}
+
+	relayPort, relayPortSet, err := parseRelayServerPort(defaultEnvStringPointer("TS_RELAY_SERVER_PORT"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.RelayServerPort, cfg.RelayServerPortSet = relayPort, relayPortSet
+
+	relayEps, relayEpsSet, err := parseRelayServerStaticEndpoints(defaultEnvStringPointer("TS_RELAY_SERVER_STATIC_ENDPOINTS"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.RelayServerStaticEndpoints, cfg.RelayServerStaticEndpointsSet = relayEps, relayEpsSet
 
 	// See https://github.com/tailscale/tailscale/issues/16108 for context- we
 	// do this to preserve the previous behaviour where --accept-dns could be
@@ -479,4 +504,44 @@ func defaultEnvBoolPointer(name string) *bool {
 		return nil
 	}
 	return &ret
+}
+
+// parseRelayServerPort parses the value of TS_RELAY_SERVER_PORT as returned by
+// defaultEnvStringPointer. The returned bool reports whether the env var was
+// set at all; a set but empty value returns a nil port, which disables the peer
+// relay server.
+func parseRelayServerPort(v *string) (*uint16, bool, error) {
+	if v == nil {
+		return nil, false, nil
+	}
+	if *v == "" {
+		return nil, true, nil
+	}
+	port, err := strconv.ParseUint(*v, 10, 16)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid TS_RELAY_SERVER_PORT %q: %w", *v, err)
+	}
+	return new(uint16(port)), true, nil
+}
+
+// parseRelayServerStaticEndpoints parses the value of
+// TS_RELAY_SERVER_STATIC_ENDPOINTS as returned by defaultEnvStringPointer. The
+// returned bool reports whether the env var was set at all; a set but empty
+// value returns no endpoints, which clears any previously advertised ones.
+func parseRelayServerStaticEndpoints(v *string) ([]netip.AddrPort, bool, error) {
+	if v == nil {
+		return nil, false, nil
+	}
+	if *v == "" {
+		return nil, true, nil
+	}
+	var eps []netip.AddrPort
+	for s := range strings.SplitSeq(*v, ",") {
+		ap, err := netip.ParseAddrPort(s)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid TS_RELAY_SERVER_STATIC_ENDPOINTS entry %q: %w", s, err)
+		}
+		eps = append(eps, ap)
+	}
+	return eps, true, nil
 }

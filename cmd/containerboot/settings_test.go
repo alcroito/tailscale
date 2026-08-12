@@ -8,6 +8,7 @@ package main
 import (
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -325,5 +326,92 @@ func TestHandlesKubeIPV6(t *testing.T) {
 
 	if parsed.Port() != 9002 {
 		t.Errorf("expected port 9002 but got %d", parsed.Port())
+	}
+}
+
+func Test_parseRelayServerPort(t *testing.T) {
+	strp := func(s string) *string { return &s }
+	tests := []struct {
+		name    string
+		in      *string
+		want    *uint16
+		wantSet bool
+		wantErr bool
+	}{
+		{name: "unset", in: nil, want: nil, wantSet: false},
+		{name: "empty disables", in: strp(""), want: nil, wantSet: true},
+		{name: "port", in: strp("44000"), want: new(uint16(44000)), wantSet: true},
+		{name: "zero is a random port", in: strp("0"), want: new(uint16(0)), wantSet: true},
+		{name: "not a number", in: strp("nope"), wantErr: true},
+		{name: "out of range", in: strp("70000"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, gotSet, err := parseRelayServerPort(tt.in)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parseRelayServerPort() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if gotSet != tt.wantSet {
+				t.Errorf("parseRelayServerPort() set = %v, want %v", gotSet, tt.wantSet)
+			}
+			switch {
+			case got == nil && tt.want == nil:
+			case got == nil || tt.want == nil:
+				t.Errorf("parseRelayServerPort() = %v, want %v", got, tt.want)
+			case *got != *tt.want:
+				t.Errorf("parseRelayServerPort() = %d, want %d", *got, *tt.want)
+			}
+		})
+	}
+}
+
+func Test_parseRelayServerStaticEndpoints(t *testing.T) {
+	strp := func(s string) *string { return &s }
+	tests := []struct {
+		name    string
+		in      *string
+		want    []netip.AddrPort
+		wantSet bool
+		wantErr bool
+	}{
+		{name: "unset", in: nil, want: nil, wantSet: false},
+		{name: "empty clears", in: strp(""), want: nil, wantSet: true},
+		{
+			name:    "one v4",
+			in:      strp("192.0.2.1:44000"),
+			want:    []netip.AddrPort{netip.MustParseAddrPort("192.0.2.1:44000")},
+			wantSet: true,
+		},
+		{
+			name: "v4 and v6",
+			in:   strp("192.0.2.1:44000,[2001:db8::1]:44000"),
+			want: []netip.AddrPort{
+				netip.MustParseAddrPort("192.0.2.1:44000"),
+				netip.MustParseAddrPort("[2001:db8::1]:44000"),
+			},
+			wantSet: true,
+		},
+		{name: "missing port", in: strp("192.0.2.1"), wantErr: true},
+		{name: "unbracketed v6", in: strp("2001:db8::1:44000"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, gotSet, err := parseRelayServerStaticEndpoints(tt.in)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parseRelayServerStaticEndpoints() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if gotSet != tt.wantSet {
+				t.Errorf("parseRelayServerStaticEndpoints() set = %v, want %v", gotSet, tt.wantSet)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("parseRelayServerStaticEndpoints() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
