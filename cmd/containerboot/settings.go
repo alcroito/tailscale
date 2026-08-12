@@ -305,7 +305,9 @@ func (s *settings) validate() error {
 			s.ClientID != "" ||
 			s.ClientSecret != "" ||
 			s.IDToken != "" ||
-			s.Audience != "") {
+			s.Audience != "" ||
+			s.RelayServerPortSet ||
+			s.RelayServerStaticEndpointsSet) {
 		conflictingArgs := []string{
 			"TS_HOSTNAME",
 			"TS_EXTRA_ARGS",
@@ -316,6 +318,8 @@ func (s *settings) validate() error {
 			"TS_CLIENT_SECRET",
 			"TS_ID_TOKEN",
 			"TS_AUDIENCE",
+			"TS_RELAY_SERVER_PORT",
+			"TS_RELAY_SERVER_STATIC_ENDPOINTS",
 		}
 		return fmt.Errorf("TS_EXPERIMENTAL_VERSIONED_CONFIG_DIR cannot be set in combination with %s.", strings.Join(conflictingArgs, ", "))
 	}
@@ -507,9 +511,9 @@ func defaultEnvBoolPointer(name string) *bool {
 }
 
 // parseRelayServerPort parses the value of TS_RELAY_SERVER_PORT as returned by
-// defaultEnvStringPointer. The returned bool reports whether the env var was
-// set at all; a set but empty value returns a nil port, which disables the peer
-// relay server.
+// defaultEnvStringPointer. On success, the returned bool reports whether the
+// env var was set at all; a set but empty value returns a nil port, which
+// disables the peer relay server.
 func parseRelayServerPort(v *string) (*uint16, bool, error) {
 	if v == nil {
 		return nil, false, nil
@@ -525,9 +529,10 @@ func parseRelayServerPort(v *string) (*uint16, bool, error) {
 }
 
 // parseRelayServerStaticEndpoints parses the value of
-// TS_RELAY_SERVER_STATIC_ENDPOINTS as returned by defaultEnvStringPointer. The
-// returned bool reports whether the env var was set at all; a set but empty
-// value returns no endpoints, which clears any previously advertised ones.
+// TS_RELAY_SERVER_STATIC_ENDPOINTS as returned by defaultEnvStringPointer. On
+// success, the returned bool reports whether the env var was set at all; a
+// set but empty value returns no endpoints, which clears any previously
+// advertised ones.
 func parseRelayServerStaticEndpoints(v *string) ([]netip.AddrPort, bool, error) {
 	if v == nil {
 		return nil, false, nil

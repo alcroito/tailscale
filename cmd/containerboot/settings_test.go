@@ -8,6 +8,7 @@ package main
 import (
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -225,6 +226,39 @@ func TestValidateAuthMethods(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateConfigFileConflicts(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "cap-100.hujson")
+	if err := os.WriteFile(configPath, []byte(`{"version": "alpha0"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		cfg  *settings
+	}{
+		{
+			name: "relay_server_port_set",
+			cfg:  &settings{RelayServerPortSet: true},
+		},
+		{
+			name: "relay_server_static_endpoints_set",
+			cfg:  &settings{RelayServerStaticEndpointsSet: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cfg.TailscaledConfigFilePath = configPath
+			err := tt.cfg.validate()
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			if !strings.Contains(err.Error(), "TS_EXPERIMENTAL_VERSIONED_CONFIG_DIR cannot be set in combination with") {
+				t.Errorf("error %q does not mention conflict", err.Error())
 			}
 		})
 	}

@@ -84,6 +84,18 @@ func TestApplyRelayServerPrefs(t *testing.T) {
 				Prefs:              ipn.Prefs{RelayServerPort: nil},
 			},
 		},
+		{
+			name: "endpoints explicitly cleared",
+			cfg: &settings{
+				RelayServerStaticEndpointsSet: true,
+				RelayServerStaticEndpoints:    nil,
+			},
+			wantCallCount: 1,
+			wantMasked: &ipn.MaskedPrefs{
+				RelayServerStaticEndpointsSet: true,
+				Prefs:                         ipn.Prefs{RelayServerStaticEndpoints: nil},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,14 +136,16 @@ type errEditPrefsClient struct {
 	klc.FakeLocalClient
 }
 
+var errEditPrefsBoom = errors.New("boom")
+
 func (c *errEditPrefsClient) EditPrefs(ctx context.Context, mp *ipn.MaskedPrefs) (*ipn.Prefs, error) {
-	return nil, errors.New("boom")
+	return nil, errEditPrefsBoom
 }
 
 func TestApplyRelayServerPrefsError(t *testing.T) {
 	cfg := &settings{RelayServerPortSet: true, RelayServerPort: new(uint16(44000))}
 	err := applyRelayServerPrefs(context.Background(), &errEditPrefsClient{}, cfg)
-	if err == nil {
-		t.Fatal("applyRelayServerPrefs() error = nil, want non-nil")
+	if !errors.Is(err, errEditPrefsBoom) {
+		t.Fatalf("applyRelayServerPrefs() error = %v, want wrapped %v", err, errEditPrefsBoom)
 	}
 }

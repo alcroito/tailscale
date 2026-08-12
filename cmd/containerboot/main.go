@@ -54,6 +54,10 @@
 //     "192.0.2.1:44000,[2001:db8::1]:44000". Only relevant when
 //     TS_RELAY_SERVER_PORT is set. Explicitly setting it to an empty value
 //     clears any previously advertised endpoints.
+//   - Note: TS_RELAY_SERVER_PORT and TS_RELAY_SERVER_STATIC_ENDPOINTS cannot be
+//     used together with a tailscaled config file (TS_EXPERIMENTAL_VERSIONED_CONFIG_DIR);
+//     use that config file's own RelayServerPort and RelayServerStaticEndpoints
+//     fields instead (see ipn/conf.go).
 //   - TS_USERSPACE: run with userspace networking (the default)
 //     instead of kernel networking.
 //   - TS_STATE_DIR: the directory in which to store tailscaled

@@ -98,9 +98,9 @@ func TestContainerBoot(t *testing.T) {
 		// WantLog is a log message we expect from containerboot.
 		WantLog string
 
-		// WantRelayPrefs are the relay-related EditPrefs calls containerboot
-		// should have made by the end of this phase, as formatted by
-		// localAPI.relayPrefsSummaries.
+		// WantRelayPrefs are the relay fields of every EditPrefs call
+		// containerboot should have made by the end of this phase, as
+		// formatted by localAPI.relayPrefsSummaries.
 		WantRelayPrefs []string
 
 		// If set for a phase, the test will expect containerboot to exit with
